@@ -1,0 +1,6 @@
+{
+  "name": "Leitor de Texto Seguro",
+  "description": "Um leitor de textos ultra-protegido que evita cópias, seleção e dificulta prints de tela usando técnicas avançadas de segurança no navegador.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
