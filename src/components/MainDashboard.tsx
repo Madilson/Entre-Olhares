@@ -15,7 +15,9 @@ import {
   SlidersHorizontal,
   ChevronRight,
   AlertTriangle,
-  Fingerprint
+  Fingerprint,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import { ReadingMode, SecuritySettings, DocumentSession } from '../types';
 
@@ -133,12 +135,36 @@ Onde α representa a constante térmica de dispersão residual calibrada para 0.
 export default function MainDashboard({ onStartReading, userEmail }: MainDashboardProps) {
   // Document state
   const [docTitle, setDocTitle] = useState('');
-  const [docContent, setDocContent] = useState('');
+  const [chapters, setChapters] = useState<Array<{ id: string; title: string; content: string }>>([
+    { id: 'ch-1', title: 'Capítulo 1', content: '' }
+  ]);
+  const [activePartIndex, setActivePartIndex] = useState<number>(0);
   const [activeCategory, setActiveCategory] = useState<string>('Customizado');
+
+  // Sharing & apps script integrations state
+  const [oneTimeView, setOneTimeView] = useState<boolean>(true); // default to true because "exibir somente uma vez" is requested
+  const [releaseGradually, setReleaseGradually] = useState<boolean>(false); // release chapters one by one
+  const [appsScriptUrl, setAppsScriptUrl] = useState<string>(() => {
+    return localStorage.getItem('secure_reader_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxMO-g_AYWHQVWXXC90CH7ZD9EvWl3Xql-NJHcAcrV6OpNZgA_5gdFZCoqQsvgt4-r4Tw/exec';
+  });
+  
+  // Tracking generated document links
+  const [savedDoc, setSavedDoc] = useState<{
+    id: string;
+    title: string;
+    oneTimeView: boolean;
+    releaseGradually?: boolean;
+    unlockedChaptersCount?: number;
+    chaptersCount: number;
+    chaptersList: Array<{ index: number; title: string }>;
+  } | null>(null);
+  const [savingToServer, setSavingToServer] = useState<boolean>(false);
+  const [showAppsScriptGuide, setShowAppsScriptGuide] = useState<boolean>(false);
+  const [copiedStates, setCopiedStates] = useState<Record<string, boolean>>({});
 
   // Interactive settings state
   const [readingMode, setReadingMode] = useState<ReadingMode>('spotlight');
-  const [watermarkText, setWatermarkText] = useState(userEmail || 'madilsonword@gmail.com');
+  const [watermarkText, setWatermarkText] = useState(userEmail || 'LEITOR CONFIDENCIAL');
   const [watermarkOpacity, setWatermarkOpacity] = useState(0.15);
   const [antiOcrNoise, setAntiOcrNoise] = useState(true);
   const [blurOnFocusLoss, setBlurOnFocusLoss] = useState(true);
@@ -166,7 +192,7 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
   // Set preset handler
   const applyPreset = (preset: typeof PRESETS[0]) => {
     setReadingMode(preset.settings.readingMode);
-    setWatermarkText(preset.settings.watermarkText || userEmail || 'madilsonword@gmail.com');
+    setWatermarkText(preset.settings.watermarkText || userEmail || 'LEITOR CONFIDENCIAL');
     setWatermarkOpacity(preset.settings.watermarkOpacity);
     setAntiOcrNoise(preset.settings.antiOcrNoise);
     setBlurOnFocusLoss(preset.settings.blurOnFocusLoss);
@@ -177,30 +203,74 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
     setDynamicWatermarkColor(preset.settings.dynamicWatermarkColor);
   };
 
+  const addChapter = () => {
+    const nextId = "ch-" + Math.random().toString(36).substring(2, 9);
+    const updated = [
+      ...chapters, 
+      { id: nextId, title: `Capítulo ${chapters.length + 1}`, content: "" }
+    ];
+    setChapters(updated);
+    setActivePartIndex(updated.length - 1);
+  };
+
+  const deleteChapter = (id: string) => {
+    if (chapters.length <= 1) return;
+    const filtered = chapters.filter(ch => ch.id !== id);
+    setChapters(filtered);
+    setActivePartIndex(prev => Math.min(prev, filtered.length - 1));
+  };
+
+  const updateChapterField = (index: number, field: "title" | "content", value: string) => {
+    const updated = [...chapters];
+    updated[index] = { ...updated[index], [field]: value };
+    setChapters(updated);
+  };
+
   // Set sample document handler
   const selectSample = (sample: typeof SAMPLE_DOCUMENTS[0]) => {
     setDocTitle(sample.title);
-    setDocContent(sample.content);
+    setChapters([
+      { id: "ch-1", title: "Amostra Geral", content: sample.content }
+    ]);
+    setActivePartIndex(0);
     setActiveCategory(sample.category);
   };
 
   // Clear current editor contents
   const clearEditor = () => {
     setDocTitle('');
-    setDocContent('');
+    setChapters([
+      { id: "ch-1", title: "Capítulo 1", content: "" }
+    ]);
+    setActivePartIndex(0);
     setActiveCategory('Customizado');
   };
 
-  // Handle launch of secure reader session
-  const handleLaunch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!docContent.trim()) return;
+  // Helper to copy links & code
+  const copyToClipboard = (text: string, key: string) => {
+    try {
+      navigator.clipboard.writeText(text);
+      setCopiedStates(prev => ({ ...prev, [key]: true }));
+      setTimeout(() => {
+        setCopiedStates(prev => ({ ...prev, [key]: false }));
+      }, 2000);
+    } catch (err) {
+      console.error("Could not copy:", err);
+    }
+  };
 
+  // Handle launch / safe submission of secure reader session
+  const handleLaunch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const filledChapters = chapters.filter(ch => ch.content.trim() !== "");
+    if (filledChapters.length === 0) return;
+
+    setSavingToServer(true);
     const titleToUse = docTitle.trim() || 'Documento sem Título - ' + new Date().toLocaleDateString();
 
     const activeSettings: SecuritySettings = {
       readingMode,
-      watermarkText: watermarkText.trim() || userEmail || 'madilsonword@gmail.com',
+      watermarkText: watermarkText.trim() || userEmail || 'LEITOR CONFIDENCIAL',
       watermarkOpacity,
       antiOcrNoise,
       blurOnFocusLoss,
@@ -211,25 +281,69 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
       dynamicWatermarkColor
     };
 
-    // Save session in local history
-    const newSession: DocumentSession = {
-      id: Math.random().toString(36).substring(2, 11).toUpperCase(),
-      title: titleToUse,
-      content: docContent,
-      createdAt: new Date().toISOString(),
-      settings: activeSettings
-    };
+    // Save Apps Script URL locally for persistent use
+    localStorage.setItem('secure_reader_apps_script_url', appsScriptUrl.trim());
 
     try {
-      const updatedHistory = [newSession, ...history].slice(0, 15); // Keep up to 15 items
+      // POST the fully compiled chapters to the backend system
+      const res = await fetch("/api/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: titleToUse,
+          chapters: chapters.map(ch => ({
+            title: ch.title.trim() || "Capítulo sem Título",
+            content: ch.content
+          })),
+          settings: activeSettings,
+          oneTimeView,
+          appsScriptUrl: appsScriptUrl.trim(),
+          releaseGradually
+        })
+      });
+
+      if (!res.ok) {
+        throw new Error("Error connecting with host server");
+      }
+
+      const data = await res.json();
+
+      // Store basic entry in recent local logs
+      const newSession: DocumentSession = {
+        id: data.id,
+        title: titleToUse,
+        content: chapters.map(ch => `[${ch.title}]\n${ch.content}`).join("\n\n"),
+        createdAt: new Date().toISOString(),
+        settings: activeSettings,
+        oneTimeView,
+        releaseGradually,
+        unlockedChaptersCount: releaseGradually ? 1 : chapters.length,
+        chaptersCount: chapters.length
+      };
+
+      const updatedHistory = [newSession, ...history].slice(0, 15);
       localStorage.setItem('secure_reader_sessions', JSON.stringify(updatedHistory));
       setHistory(updatedHistory);
-    } catch (err) {
-      console.error("Failed to save session, localStorage full", err);
-    }
 
-    // Trigger parent callback
-    onStartReading(titleToUse, docContent, activeSettings);
+      // Trigger visual Saved Document UI containing sharing links
+      setSavedDoc({
+        id: data.id,
+        title: titleToUse,
+        oneTimeView,
+        releaseGradually,
+        unlockedChaptersCount: releaseGradually ? 1 : chapters.length,
+        chaptersCount: chapters.length,
+        chaptersList: chapters.map((ch, idx) => ({ index: idx, title: ch.title }))
+      });
+
+    } catch (err) {
+      console.error(err);
+      alert("Aviso: Falha de conexão com o terminal backend. Forçando modo local de leitura direta.");
+      // Fallback: direct reading action
+      onStartReading(titleToUse, chapters.map(c => c.content).join("\n\n"), activeSettings);
+    } finally {
+      setSavingToServer(false);
+    }
   };
 
   // Delete individual history session
@@ -238,6 +352,64 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
     const filtered = history.filter(item => item.id !== id);
     localStorage.setItem('secure_reader_sessions', JSON.stringify(filtered));
     setHistory(filtered);
+  };
+
+  const handleUnlockNextChapter = async (sessionId: string, e: React.MouseEvent) => {
+    e.stopPropagation(); // prevent launching reader
+    try {
+      const res = await fetch(`/api/documents/${sessionId}/unlock`, {
+        method: "POST"
+      });
+      if (!res.ok) throw new Error("Falha ao liberar capítulo");
+      const data = await res.json();
+      
+      // Update history state
+      const updatedHistory = history.map(item => {
+        if (item.id === sessionId) {
+          return {
+            ...item,
+            unlockedChaptersCount: data.unlockedChaptersCount
+          };
+        }
+        return item;
+      });
+      localStorage.setItem('secure_reader_sessions', JSON.stringify(updatedHistory));
+      setHistory(updatedHistory);
+      
+      alert(`Capítulo ${data.unlockedChaptersCount} liberado com sucesso para o link!`);
+    } catch (err: any) {
+      console.error(err);
+      alert("Erro ao conectar com o servidor central seguro.");
+    }
+  };
+
+  const handleLockAllChapters = async (sessionId: string, e: React.MouseEvent) => {
+    e.stopPropagation(); // prevent launching reader
+    if (!confirm("Deseja bloquear novamente todos os capítulos do documento, deixando apenas o Capítulo 1 ativo?")) return;
+    try {
+      const res = await fetch(`/api/documents/${sessionId}/lock-all`, {
+        method: "POST"
+      });
+      if (!res.ok) throw new Error("Falha ao bloquear capítulos");
+      const data = await res.json();
+      
+      const updatedHistory = history.map(item => {
+        if (item.id === sessionId) {
+          return {
+            ...item,
+            unlockedChaptersCount: 1
+          };
+        }
+        return item;
+      });
+      localStorage.setItem('secure_reader_sessions', JSON.stringify(updatedHistory));
+      setHistory(updatedHistory);
+      
+      alert(`Capítulos bloqueados com sucesso. Apenas o Capítulo 1 está acessível.`);
+    } catch (err: any) {
+      console.error(err);
+      alert("Erro ao redefinir bloqueio no servidor.");
+    }
   };
 
   // security estimation score
@@ -279,12 +451,6 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
             </div>
           </div>
           
-          {/* User metadata badge */}
-          <div className="flex items-center gap-2 bg-white/5 border border-white/10 px-3 py-1.5 rounded-lg text-[10px] text-gray-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="font-mono text-gray-550">Operador:</span>
-            <span>{userEmail || 'Convidado'}</span>
-          </div>
         </div>
       </header>
 
@@ -318,7 +484,7 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
                       <span className="font-semibold text-xs tracking-tight">{preset.name}</span>
                       {isActive && <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
                     </div>
-                    <p className="text-[10px] text-gray-500 mt-1 leading-snug">
+                    <p className="text-[10px] text-gray-500 mt-1 leading-snug font-sans">
                       {preset.description}
                     </p>
                   </button>
@@ -327,85 +493,283 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
             </div>
           </div>
 
-          {/* Core Text Composer Form */}
-          <form onSubmit={handleLaunch} className="bg-[#16181D] border border-white/10 p-5 sm:p-6 rounded-xl flex flex-col gap-5">
-            <h2 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-emerald-450" />
-                <span>2. Escreva ou Escolha o Conteúdo Confidential</span>
-              </span>
-
-              {(docTitle || docContent) && (
-                <button
-                  type="button"
-                  onClick={clearEditor}
-                  className="text-[10px] text-gray-500 hover:text-red-400 transition cursor-pointer"
-                >
-                  Limpar Editor
-                </button>
-              )}
-            </h2>
-
-            {/* Preloaded Content Row */}
-            <div className="flex flex-wrap items-center gap-2 p-1.5 bg-black/40 border border-white/10 rounded-lg">
-              <span className="text-[9px] text-gray-550 px-2 font-mono uppercase tracking-widest">Amostras:</span>
-              {SAMPLE_DOCUMENTS.map((sample, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => selectSample(sample)}
-                  className="text-[10px] uppercase font-semibold px-2.5 py-1 rounded bg-[#16181D] hover:bg-white/5 text-gray-300 hover:text-emerald-400 border border-white/5 transition-colors"
-                >
-                  {sample.category}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label htmlFor="doc-title" className="block text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest mb-1.5">
-                  Título do Documento
-                </label>
-                <input
-                  id="doc-title"
-                  type="text"
-                  placeholder="Ex: Ata de Diretoria - Q2..."
-                  value={docTitle}
-                  onChange={(e) => setDocTitle(e.target.value)}
-                  className="w-full bg-[#0F1113] text-white border border-white/10 focus:border-emerald-500/40 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm transition-all focus:outline-none placeholder:text-gray-700"
-                />
+          {savedDoc ? (
+            /* SHAREABLE LINKS GENERATION SCREEN */
+            <div className="bg-[#16181D] border border-emerald-500/20 p-5 sm:p-7 rounded-xl flex flex-col gap-6 animate-[fadeIn_0.2s_ease]">
+              <div className="flex items-center gap-3 pb-3 border-b border-white/10">
+                <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+                  <Check className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">Documento Blindado com Sucesso</h3>
+                  <p className="text-[11px] text-gray-400">Os links de acesso abaixo transmitem o conteúdo criptografado</p>
+                </div>
               </div>
 
-              <div>
-                <label htmlFor="doc-content" className="block text-[10px] font-mono font-bold text-[#9CA3AF] uppercase tracking-widest mb-1.5">
-                  Texto Restrito (Sem limite de caracteres)
-                </label>
-                <textarea
-                  id="doc-content"
-                  required
-                  placeholder="Escreva ou cole seu texto restrito aqui..."
-                  rows={8}
-                  value={docContent}
-                  onChange={(e) => setDocContent(e.target.value)}
-                  className="w-full bg-[#0F1113] text-gray-250 border border-white/10 focus:border-indigo-500/45 rounded-lg p-3.5 text-xs sm:text-sm font-mono leading-relaxed transition-all focus:outline-none placeholder:text-gray-700 h-56"
-                />
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest mb-1.5">
+                    Título do Documento
+                  </label>
+                  <p className="text-xs font-semibold text-white bg-black/30 px-3 py-2 rounded-lg border border-white/5 font-mono">
+                    {savedDoc.title}
+                  </p>
+                </div>
+
+                {/* Main Shared Index Portal Link */}
+                <div className="bg-[#0F1113] p-3.5 rounded-lg border border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-mono font-bold text-gray-400 uppercase tracking-wider">
+                      Portal Geral de Capítulos (Link Principal)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(`${window.location.origin}/?docId=${savedDoc.id}`, 'main_link')}
+                      className="text-[10px] uppercase font-bold text-emerald-450 font-mono flex items-center gap-1 hover:text-emerald-350 transition cursor-pointer"
+                    >
+                      {copiedStates['main_link'] ? 'Copiado!' : 'Copiar Link'}
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-gray-400 font-mono truncate select-all px-2 py-1 bg-black/40 rounded border border-white/5">
+                    {`${window.location.origin}/?docId=${savedDoc.id}`}
+                  </div>
+                  <p className="text-[9px] text-gray-500 leading-normal">
+                    Este link exibe a listagem segura de todos os capítulos do documento.
+                  </p>
+                </div>
+
+                {/* Individual Chapters direct links */}
+                <div className="space-y-2.5">
+                  <label className="block text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest">
+                    Links Diretos por Capítulo ({savedDoc.chaptersCount})
+                  </label>
+
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {savedDoc.chaptersList.map((ch, idx) => {
+                      const shareChUrl = `${window.location.origin}/?docId=${savedDoc.id}&chapter=${ch.index + 1}`;
+                      const copyKey = `ch_link_${ch.index}`;
+                      return (
+                        <div key={ch.index} className="bg-black/30 p-2.5 rounded-lg border border-white/5 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-white truncate max-w-[70%]">
+                              Capítulo {ch.index + 1}: {ch.title || "Sem Título"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => copyToClipboard(shareChUrl, copyKey)}
+                              className="text-[10px] uppercase font-bold text-emerald-450 font-mono flex items-center gap-1 hover:text-emerald-350 transition shrink-0 cursor-pointer"
+                            >
+                              {copiedStates[copyKey] ? 'Copiado!' : 'Copiar'}
+                            </button>
+                          </div>
+                          <div className="text-[10px] text-gray-500 font-mono truncate bg-[#0F1113] px-2 py-1 rounded select-all">
+                            {shareChUrl}
+                          </div>
+                          {savedDoc.oneTimeView && (
+                            <p className="text-[8px] text-orange-400 uppercase font-bold tracking-widest mt-0.5">
+                              ⚠️ Auto-destruição ativa após a primeira visualização
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Sync notification */}
+                {appsScriptUrl && (
+                  <div className="bg-emerald-500/10 p-3 border border-emerald-500/15 rounded-lg text-[10px] text-emerald-300 flex items-center gap-1.5 uppercase font-mono">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>NUVEM: Salvo e Sincronizado dinamicamente na planilha Google</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-2 pt-1 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const combinedText = chapters.map(ch => `[${ch.title}]\n${ch.content}`).join("\n\n");
+                    const activeSettings: SecuritySettings = {
+                      readingMode,
+                      watermarkText: watermarkText.trim() || userEmail || 'LEITOR CONFIDENCIAL',
+                      watermarkOpacity,
+                      antiOcrNoise,
+                      blurOnFocusLoss,
+                      lensSize,
+                      lineSliderHeight,
+                      preventPrint,
+                      ephemeralHold: readingMode === 'hold-to-reveal' ? true : ephemeralHold,
+                      dynamicWatermarkColor
+                    };
+                    onStartReading(savedDoc.title, combinedText, activeSettings);
+                  }}
+                  className="flex-1 py-2.5 px-4 rounded bg-indigo-650 hover:bg-indigo-600 text-white font-bold text-xs uppercase tracking-wider transition active:scale-[98] cursor-pointer text-center flex items-center justify-center gap-1"
+                >
+                  <Eye className="w-4 h-4" />
+                  <span>Visualizar Canal Local</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSavedDoc(null)}
+                  className="flex-1 py-2.5 px-4 rounded bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white font-bold text-xs uppercase tracking-wider border border-white/10 transition active:scale-[98] cursor-pointer text-center"
+                >
+                  Voltar ao Editor
+                </button>
               </div>
             </div>
+          ) : (
+            /* TEXT COMPOSER WITH MULTIPLE CHAPTERS */
+            <form onSubmit={handleLaunch} className="bg-[#16181D] border border-white/10 p-5 sm:p-6 rounded-xl flex flex-col gap-5">
+              <h2 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-emerald-450" />
+                  <span>2. Escreva ou Escolha os Capítulos Secretos</span>
+                </span>
 
-            {/* Launch CTA */}
-            <button
-              type="submit"
-              disabled={!docContent.trim()}
-              className={`w-full py-3.5 px-5 rounded-lg font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition active:scale-[0.98] ${
-                docContent.trim()
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer shadow-lg shadow-emerald-500/10'
-                  : 'bg-white/5 text-gray-500 cursor-not-allowed border border-white/5'
-              }`}
-            >
-              <Shield className="w-4.5 h-4.5" />
-              <span className="uppercase tracking-widest text-xs">Ativar Modo de Leitura Blindado</span>
-            </button>
-          </form>
+                {(docTitle || chapters.some(ch => ch.content)) && (
+                  <button
+                    type="button"
+                    onClick={clearEditor}
+                    className="text-[10px] text-gray-500 hover:text-red-400 transition cursor-pointer"
+                  >
+                    Limpar Editor
+                  </button>
+                )}
+              </h2>
+
+              {/* Preloaded Content Row */}
+              <div className="flex flex-wrap items-center gap-2 p-1.5 bg-black/40 border border-white/10 rounded-lg">
+                <span className="text-[9px] text-gray-550 px-2 font-mono uppercase tracking-widest">Amostras:</span>
+                {SAMPLE_DOCUMENTS.map((sample, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => selectSample(sample)}
+                    className="text-[10px] uppercase font-semibold px-2.5 py-1 rounded bg-[#16181D] hover:bg-white/5 text-gray-300 hover:text-emerald-400 border border-white/5 transition-colors"
+                  >
+                    {sample.category}
+                  </button>
+                ))}
+              </div>
+
+              {/* Dynamic Multiple Chapters Input Layout */}
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="doc-title" className="block text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest mb-1.5">
+                    Título Geral do Documento
+                  </label>
+                  <input
+                    id="doc-title"
+                    type="text"
+                    required
+                    placeholder="Ex: Ata de Diretoria - Q2..."
+                    value={docTitle}
+                    onChange={(e) => setDocTitle(e.target.value)}
+                    className="w-full bg-[#0F1113] text-white border border-white/10 focus:border-emerald-500/40 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm transition-all focus:outline-none placeholder:text-gray-700 font-sans"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-white/5">
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest">
+                      Seções / Capítulos do Documento ({chapters.length})
+                    </label>
+                    <button
+                      type="button"
+                      onClick={addChapter}
+                      className="text-[9px] uppercase font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded hover:bg-emerald-500/25 transition cursor-pointer"
+                    >
+                      + Adicionar Capítulo
+                    </button>
+                  </div>
+
+                  {/* Chapter Tab select buttons */}
+                  <div className="flex gap-1 overflow-x-auto pb-2 pr-1 select-none scrollbar-none">
+                    {chapters.map((ch, idx) => {
+                      const isActive = activePartIndex === idx;
+                      return (
+                        <div key={ch.id} className="flex items-center shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setActivePartIndex(idx)}
+                            className={`px-3 py-1.5 rounded text-[10px] font-semibold border transition cursor-pointer flex items-center gap-1.5 mr-1 ${
+                              isActive
+                                ? 'bg-white/10 border-emerald-500/30 text-white'
+                                : 'bg-black/30 border-white/5 text-gray-500 hover:bg-white/5'
+                            }`}
+                          >
+                            <span>Cap. {idx + 1}</span>
+                            {chapters.length > 1 && (
+                              <span
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  deleteChapter(ch.id);
+                                }}
+                                className="text-gray-500 hover:text-red-400 cursor-pointer font-bold p-0.5 ml-1"
+                                title="Deletar Capítulo"
+                              >
+                                ✕
+                              </span>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Chapter Fields */}
+                  {chapters[activePartIndex] && (
+                    <div className="space-y-3.5 mt-2 bg-black/20 border border-white/5 p-4 rounded-lg">
+                      <div>
+                        <label className="block text-[9px] font-mono font-bold text-gray-500 uppercase tracking-widest mb-1.5">
+                          Subtítulo / Nome do Capítulo {activePartIndex + 1}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder={`Ex: Introdução ou Seção ${activePartIndex + 1}...`}
+                          value={chapters[activePartIndex].title}
+                          onChange={(e) => updateChapterField(activePartIndex, "title", e.target.value)}
+                          className="w-full bg-[#0F1113] text-white border border-white/10 focus:border-emerald-500/40 rounded-lg px-3.5 py-2 text-xs transition-all focus:outline-none placeholder:text-gray-750 font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[9px] font-mono font-bold text-gray-500 uppercase tracking-widest mb-1.5">
+                          Texto Restrito do Capítulo {activePartIndex + 1}
+                        </label>
+                        <textarea
+                          required={activePartIndex === 0}
+                          placeholder="Escreva ou cole seu texto restrito deste capítulo aqui..."
+                          rows={6}
+                          value={chapters[activePartIndex].content}
+                          onChange={(e) => updateChapterField(activePartIndex, "content", e.target.value)}
+                          className="w-full bg-[#0F1113] text-gray-250 border border-white/10 focus:border-indigo-500/45 rounded-lg p-3 text-xs font-mono leading-relaxed transition-all focus:outline-none placeholder:text-gray-700 h-40"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                </div>
+              </div>
+
+              {/* Launch / Save Link CTA */}
+              <button
+                type="submit"
+                disabled={savingToServer || !chapters.some(ch => ch.content.trim() !== "")}
+                className={`w-full py-3.5 px-5 rounded-lg font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition active:scale-[0.98] ${
+                  chapters.some(ch => ch.content.trim() !== "") && !savingToServer
+                    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer shadow-lg shadow-emerald-500/10'
+                    : 'bg-white/5 text-gray-500 cursor-not-allowed border border-white/5'
+                }`}
+              >
+                <Shield className="w-4.5 h-4.5" />
+                <span className="uppercase tracking-widest text-xs font-mono">
+                  {savingToServer ? "Gerando Criptografia Dinâmica..." : "Gerar Links Seguros de Acesso"}
+                </span>
+              </button>
+            </form>
+          )}
 
           {/* Session Local Logs / History */}
           <div className="bg-[#16181D] border border-white/10 p-5 rounded-xl">
@@ -424,31 +788,62 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
                   <div
                     key={session.id}
                     onClick={() => onStartReading(session.title, session.content, session.settings)}
-                    className="group flex items-center justify-between p-3 rounded-lg bg-white/5 border border-white/5 hover:border-white/10 cursor-pointer transition-all hover:translate-x-0.5"
+                    className="group flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-lg bg-white/5 border border-white/5 hover:border-white/10 cursor-pointer transition-all hover:translate-x-0.5 gap-3"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="p-1.5 rounded bg-black/40 border border-white/10 text-gray-400 group-hover:text-emerald-450 transition">
-                        <FileText className="w-4 h-4" />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="p-1.5 rounded bg-black/40 border border-white/10 text-gray-400 group-hover:text-emerald-450 transition shrink-0">
+                          <FileText className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-white text-xs truncate max-w-xs sm:max-w-md">
+                            {session.title}
+                          </p>
+                          <p className="text-[10px] text-gray-500 flex items-center gap-1 mt-0.5">
+                            <span>Modo:</span>
+                            <span className="text-gray-400 font-mono">
+                              {session.settings.readingMode === 'spotlight' && 'Lanterna'}
+                              {session.settings.readingMode === 'line-slider' && 'Lente Linha'}
+                              {session.settings.readingMode === 'hold-to-reveal' && 'Biometria'}
+                              {session.settings.readingMode === 'static-protected' && 'Estático'}
+                            </span>
+                            <span className="text-gray-750">//</span>
+                            <span>{new Date(session.createdAt).toLocaleDateString()}</span>
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-white text-xs truncate max-w-xs sm:max-w-md">
-                          {session.title}
-                        </p>
-                        <p className="text-[10px] text-gray-500 flex items-center gap-1 mt-0.5">
-                          <span>Modo:</span>
-                          <span className="text-gray-400 font-mono">
-                            {session.settings.readingMode === 'spotlight' && 'Lanterna'}
-                            {session.settings.readingMode === 'line-slider' && 'Lente Linha'}
-                            {session.settings.readingMode === 'hold-to-reveal' && 'Biometria'}
-                            {session.settings.readingMode === 'static-protected' && 'Estático'}
+
+                      {session.releaseGradually && (
+                        <div className="mt-2 ml-9 flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1 bg-emerald-500/5 border border-emerald-500/10 px-1.5 py-0.5 rounded">
+                            <Lock className="w-3 h-3 text-emerald-400" />
+                            <span>Progresso: {session.unlockedChaptersCount || 1} / {session.chaptersCount || 1} caps</span>
                           </span>
-                          <span className="text-gray-750">//</span>
-                          <span>{new Date(session.createdAt).toLocaleDateString()}</span>
-                        </p>
-                      </div>
+                          
+                          {(session.unlockedChaptersCount || 1) < (session.chaptersCount || 1) && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleUnlockNextChapter(session.id, e)}
+                              className="text-[9px] font-mono bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-2 py-0.5 rounded transition uppercase tracking-wider cursor-pointer"
+                            >
+                              Liberar Próximo Cap.
+                            </button>
+                          )}
+
+                          {(session.unlockedChaptersCount || 1) > 1 && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleLockAllChapters(session.id, e)}
+                              className="text-[9px] font-mono bg-red-950/40 hover:bg-red-950/60 text-red-400 font-bold px-2 py-0.5 rounded border border-red-900/30 transition uppercase tracking-wider cursor-pointer"
+                            >
+                              Bloquear Restantes
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                       <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-slate-300 group-hover:translate-x-0.5 transition" />
                       <button
                         onClick={(e) => deleteHistorySession(session.id, e)}
@@ -579,7 +974,7 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
                     }`}
                   >
                     <Shield className="w-3.5 h-3.5" />
-                    <span>Geral Estático</span>
+                    <span>Leitura Livre / Estático</span>
                   </button>
                 </div>
               </div>
@@ -694,6 +1089,61 @@ export default function MainDashboard({ onStartReading, userEmail }: MainDashboa
                   </div>
                 </div>
               )}
+
+              <hr className="border-white/10" />
+
+              {/* Parâmetros de Compartilhamento & Nuvem */}
+              <div className="space-y-4 pt-1">
+                <label className="block text-[10px] font-mono font-bold text-gray-450 uppercase tracking-widest">
+                  Parâmetros de Compartilhamento & Nuvem
+                </label>
+
+                {/* 1. Visualização Única Toggle */}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300">
+                      Visualização Única (Auto-destruição)
+                    </label>
+                    <p className="text-[9px] text-gray-550">
+                      Cada link do capítulo expira e se auto-destrói de forma irrecuperável após o primeiro acesso do leitor.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOneTimeView(!oneTimeView)}
+                    className={`w-9 h-5 rounded-full relative transition-colors shrink-0 cursor-pointer ${
+                      oneTimeView ? 'bg-emerald-500' : 'bg-[#0F1113] border border-white/15'
+                    }`}
+                  >
+                    <div className={`w-3.5 h-3.5 rounded-full bg-slate-950 absolute top-[2px] transition-all ${
+                      oneTimeView ? 'left-[18px]' : 'left-1'
+                    }`} />
+                  </button>
+                </div>
+
+                {/* 2. Liberar Capítulos Gradualmente Toggle */}
+                <div className="flex items-center justify-between border-t border-white/5 pt-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300">
+                      Disponibilizar Capítulos Gradualmente
+                    </label>
+                    <p className="text-[9px] text-gray-550">
+                      Os leitores iniciam acessando apenas o Capítulo 1. Você pode liberar os canais subsequentes pelo painel de controle.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReleaseGradually(!releaseGradually)}
+                    className={`w-9 h-5 rounded-full relative transition-colors shrink-0 cursor-pointer ${
+                      releaseGradually ? 'bg-emerald-500' : 'bg-[#0F1113] border border-white/15'
+                    }`}
+                  >
+                    <div className={`w-3.5 h-3.5 rounded-full bg-slate-950 absolute top-[2px] transition-all ${
+                      releaseGradually ? 'left-[18px]' : 'left-1'
+                    }`} />
+                  </button>
+                </div>
+              </div>
 
               <hr className="border-white/10" />
 

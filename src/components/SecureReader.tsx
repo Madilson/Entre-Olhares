@@ -24,9 +24,10 @@ interface SecureReaderProps {
   content: string;
   settings: SecuritySettings;
   onBack: () => void;
+  isGuest?: boolean;
 }
 
-export default function SecureReader({ title, content, settings, onBack }: SecureReaderProps) {
+export default function SecureReader({ title, content, settings, onBack, isGuest = false }: SecureReaderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const readerAreaRef = useRef<HTMLDivElement>(null);
 
@@ -362,36 +363,44 @@ export default function SecureReader({ title, content, settings, onBack }: Secur
         <div className="flex items-center gap-3 w-full sm:w-auto">
           <button
             onClick={onBack}
-            className="flex items-center justify-center p-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 transition"
-            title="Voltar ao Painel"
+            className="flex items-center justify-center p-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 transition inline-flex items-center gap-1.5"
+            title={isGuest ? "Voltar ao Sumário" : "Voltar ao Painel"}
           >
             <ArrowLeft className="w-4 h-4 text-slate-300" />
+            {isGuest && <span className="text-[10px] font-bold text-gray-300 tracking-wider font-mono uppercase pr-1">Voltar</span>}
           </button>
           
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 bg-emerald-500/20 rounded flex items-center justify-center">
-              <Shield className="w-4.5 h-4.5 text-emerald-400 fill-emerald-400/10" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold tracking-tight text-white uppercase text-xs sm:text-xs">
-                  SecureReader Pro
-                </span>
-                <span className="text-[9px] uppercase font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.2 rounded">Sessão Segura</span>
+          {!isGuest ? (
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-emerald-500/20 rounded flex items-center justify-center">
+                <Shield className="w-4.5 h-4.5 text-emerald-400 fill-emerald-400/10" />
               </div>
-              <p className="text-[10px] text-gray-500 flex items-center gap-1">
-                <span>Ref:</span>
-                <span className="font-mono text-emerald-400/90">{sessionToken || 'SEC-882-QX'}</span>
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold tracking-tight text-white uppercase text-xs sm:text-xs">
+                    SecureReader Pro
+                  </span>
+                  <span className="text-[9px] uppercase font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.2 rounded">Sessão Segura</span>
+                </div>
+                <p className="text-[10px] text-gray-500 flex items-center gap-1">
+                  <span>Ref:</span>
+                  <span className="font-mono text-emerald-400/90">{sessionToken || 'SEC-882-QX'}</span>
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Shield className="w-4 h-4 text-emerald-400" />
+              <span className="text-[11px] font-mono uppercase tracking-widest text-white font-bold">Leitor Blindado</span>
+            </div>
+          )}
         </div>
 
         {/* Info badges & Font Size Controls */}
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto justify-end">
           {/* Font Controls */}
           <div className="flex items-center bg-black/40 rounded-lg border border-white/10 p-0.5">
-            <span className="text-[10px] text-gray-500 px-2 select-none">Fonte:</span>
+            <span className="text-[10px] text-gray-500 px-2 select-none font-mono">Fonte:</span>
             {(['sm', 'md', 'lg', 'xl'] as const).map(size => (
               <button
                 key={size}
@@ -415,146 +424,149 @@ export default function SecureReader({ title, content, settings, onBack }: Secur
             {isFullscreen ? (
               <>
                 <Minimize2 className="w-3.5 h-3.5" />
-                <span>Janela</span>
+                <span className="font-mono">Janela</span>
               </>
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>Tela Cheia</span>
+                <span className="font-mono">Tela Cheia</span>
               </>
             )}
           </button>
 
-          {/* Security Score Meter */}
-          <div className="flex items-center gap-2 bg-black/40 border border-white/10 py-1 px-2.5 rounded-lg">
-            <span className="text-[10px] text-gray-500">Nível:</span>
-            <div className="w-10 bg-slate-850 h-1.5 rounded overflow-hidden">
-              <div 
-                className={`h-full transition-all duration-300 ${
-                  securityScore > 80 ? 'bg-emerald-500' : securityScore > 50 ? 'bg-amber-500' : 'bg-red-500'
-                }`}
-                style={{ width: `${securityScore}%` }}
-              />
+          {/* Security Score Meter - Only show for creator */}
+          {!isGuest && (
+            <div className="flex items-center gap-2 bg-black/40 border border-white/10 py-1 px-2.5 rounded-lg">
+              <span className="text-[10px] text-gray-500">Nível:</span>
+              <div className="w-10 bg-slate-850 h-1.5 rounded overflow-hidden">
+                <div 
+                  className={`h-full transition-all duration-300 ${
+                    securityScore > 80 ? 'bg-emerald-500' : securityScore > 50 ? 'bg-amber-500' : 'bg-red-500'
+                  }`}
+                  style={{ width: `${securityScore}%` }}
+                />
+              </div>
+              <span className={`text-[10px] font-mono font-bold ${
+                securityScore > 80 ? 'text-emerald-400' : securityScore > 50 ? 'text-amber-400' : 'text-red-400'
+              }`}>
+                {securityScore}%
+              </span>
             </div>
-            <span className={`text-[10px] font-mono font-bold ${
-              securityScore > 80 ? 'text-emerald-400' : securityScore > 50 ? 'text-amber-400' : 'text-red-400'
-            }`}>
-              {securityScore}%
-            </span>
-          </div>
+          )}
         </div>
       </header>
 
       {/* Main secure space */}
       <div className="flex-1 flex flex-col md:flex-row relative">
         
-        {/* Left Side: Real-time Incident Console & Security Details styled as sleek aside */}
-        <aside className="w-full md:w-64 bg-[#16181D] p-5 border-b md:border-b-0 md:border-r border-white/10 flex flex-col gap-4.5 z-20 shrink-0">
-          <div className="bg-white/5 p-4 rounded-xl border border-white/5">
-            <h3 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-3 flex items-center justify-between">
-              <span>Sistemas de Defesa</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-            </h3>
-            
-            <div className="space-y-2.5 text-xs">
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-gray-400 text-[11px]">DOM Deflector</span>
-                <span className="text-emerald-400 font-semibold font-mono flex items-center gap-1 text-[11px]">
-                  Ativo <CheckCircle className="w-3 h-3 text-emerald-400" />
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-gray-400 text-[11px]">Anti-Cópia</span>
-                <span className="text-emerald-400 font-semibold font-mono flex items-center gap-1 text-[11px]">
-                  Ativo <CheckCircle className="w-3 h-3 text-emerald-400" />
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-gray-400 text-[11px]">Veto Impressora</span>
-                <span className="text-emerald-400 font-semibold font-mono flex items-center gap-1 text-[11px]">
-                  Ativo <CheckCircle className="w-3 h-3 text-emerald-400" />
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-gray-400 text-[11px]">Exibição</span>
-                <span className="text-amber-400 font-semibold font-mono uppercase text-[11px]">
-                  {settings.readingMode === 'static-protected' && 'Estático'}
-                  {settings.readingMode === 'spotlight' && 'Lanterna'}
-                  {settings.readingMode === 'line-slider' && 'Lente Linha'}
-                  {settings.readingMode === 'hold-to-reveal' && 'Biometria'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1">
-                <span className="text-gray-400 text-[11px]">Sentry Foco</span>
-                <span className={`font-mono font-semibold text-[11px] ${settings.blurOnFocusLoss ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {settings.blurOnFocusLoss ? 'Ator' : 'Inativo'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Guidelines styled with elegant orange warning theme */}
-          <div className="p-4 bg-orange-500/10 border border-orange-500/20 rounded-xl text-[11px] leading-relaxed text-orange-200/80">
-            <div className="flex items-center gap-1.5 text-orange-200 font-semibold mb-1.5 uppercase tracking-wider text-[10px]">
-              <Info className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              <span>Instruções de Leitura</span>
-            </div>
-            
-            {settings.readingMode === 'spotlight' && (
-              <p>O texto está ofuscado por padrão. Passe o ponteiro do mouse ou toque na tela para guiar a lanterna de segurança sobre as palavras relevantes.</p>
-            )}
-            {settings.readingMode === 'line-slider' && (
-              <p>Mova o cursor verticalmente. O sistema abrirá uma fenda horizontal revelando apenas a linha atual, blindando o resto contra fotos totais.</p>
-            )}
-            {settings.readingMode === 'hold-to-reveal' && (
-              <p>Uma película opaca cobre as palavras. Mantenha pressionado o sensor biométrico no topo direito para revelar o texto temporariamente.</p>
-            )}
-            {settings.readingMode === 'static-protected' && (
-              <p>O texto é exibido em tamanho integral, mas todos os bloqueios de clique, seleção, atalhos de desenvolvedor e foco estão ativos.</p>
-            )}
-          </div>
-
-          {/* Audit Logs styled of the Professional Polish theme */}
-          <div className="flex-1 flex flex-col min-h-[160px]">
-            <h3 className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-2.5 flex items-center justify-between">
-              <span>Registro de Incidentes</span>
-              <button 
-                onClick={() => setAlerts([])} 
-                className="text-[9px] text-gray-500 hover:text-white transition uppercase font-mono tracking-wider bg-white/5 px-2 py-0.5 rounded border border-white/5"
-              >
-                Limpar
-              </button>
-            </h3>
-            
-            <div className="flex-1 bg-white/5 rounded-xl border border-white/5 p-3 font-mono text-[9px] space-y-2.5 overflow-y-auto max-h-56 md:max-h-none">
-              {alerts.length === 0 ? (
-                <div className="text-gray-500 italic h-full flex items-center justify-center text-center py-4">
-                  Nenhum evento detectado.
+        {!isGuest && (
+          <aside className="w-full md:w-64 bg-[#16181D] p-5 border-b md:border-b-0 md:border-r border-white/10 flex flex-col gap-4.5 z-20 shrink-0">
+            <div className="bg-white/5 p-4 rounded-xl border border-white/5">
+              <h3 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-3 flex items-center justify-between">
+                <span>Sistemas de Defesa</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+              </h3>
+              
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between py-1 border-b border-white/5">
+                  <span className="text-gray-400 text-[11px]">DOM Deflector</span>
+                  <span className="text-emerald-400 font-semibold font-mono flex items-center gap-1 text-[11px]">
+                    Ativo <CheckCircle className="w-3 h-3 text-emerald-400" />
+                  </span>
                 </div>
-              ) : (
-                <AnimatePresence>
-                  {alerts.map((alert) => (
-                    <motion.div 
-                      key={alert.id}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0 }}
-                      className="p-2 rounded bg-[#0F1113] border border-white/10 text-orange-300"
-                    >
-                      <div className="flex justify-between text-[8px] text-gray-500 mb-0.5">
-                        <span className="flex items-center gap-0.5 text-xs text-red-400 font-bold uppercase tracking-wider">
-                          ⚠️ ALERTA
-                        </span>
-                        <span>{alert.timestamp.toLocaleTimeString()}</span>
-                      </div>
-                      <p className="leading-snug text-gray-300">{alert.message}</p>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
+                <div className="flex items-center justify-between py-1 border-b border-white/5">
+                  <span className="text-gray-400 text-[11px]">Anti-Cópia</span>
+                  <span className="text-emerald-400 font-semibold font-mono flex items-center gap-1 text-[11px]">
+                    Ativo <CheckCircle className="w-3 h-3 text-emerald-400" />
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-white/5">
+                  <span className="text-gray-400 text-[11px]">Veto Impressora</span>
+                  <span className="text-emerald-400 font-semibold font-mono flex items-center gap-1 text-[11px]">
+                    Ativo <CheckCircle className="w-3 h-3 text-emerald-400" />
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-white/5">
+                  <span className="text-gray-400 text-[11px]">Exibição</span>
+                  <span className="text-amber-400 font-semibold font-mono uppercase text-[11px]">
+                    {settings.readingMode === 'static-protected' && 'Estático'}
+                    {settings.readingMode === 'spotlight' && 'Lanterna'}
+                    {settings.readingMode === 'line-slider' && 'Lente Linha'}
+                    {settings.readingMode === 'hold-to-reveal' && 'Biometria'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1">
+                  <span className="text-gray-400 text-[11px]">Sentry Foco</span>
+                  <span className={`font-mono font-semibold text-[11px] ${settings.blurOnFocusLoss ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {settings.blurOnFocusLoss ? 'Ator' : 'Inativo'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Guidelines styled with elegant orange warning theme */}
+            <div className="p-4 bg-orange-500/10 border border-orange-500/20 rounded-xl text-[11px] leading-relaxed text-orange-200/80">
+              <div className="flex items-center gap-1.5 text-orange-200 font-semibold mb-1.5 uppercase tracking-wider text-[10px]">
+                <Info className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                <span>Instruções de Leitura</span>
+              </div>
+              
+              {settings.readingMode === 'spotlight' && (
+                <p>O texto está ofuscado por padrão. Passe o ponteiro do mouse ou toque na tela para guiar a lanterna de segurança sobre as palavras relevantes.</p>
+              )}
+              {settings.readingMode === 'line-slider' && (
+                <p>Mova o cursor verticalmente. O sistema abrirá uma fenda horizontal revelando apenas a linha atual, blindando o resto contra fotos totais.</p>
+              )}
+              {settings.readingMode === 'hold-to-reveal' && (
+                <p>Uma película opaca cobre as palavras. Mantenha pressionado o sensor biométrico no topo direito para revelar o texto temporariamente.</p>
+              )}
+              {settings.readingMode === 'static-protected' && (
+                <p>O texto é exibido em tamanho integral, mas todos os bloqueios de clique, seleção, atalhos de desenvolvedor e foco estão ativos.</p>
               )}
             </div>
-          </div>
-        </aside>
+
+            {/* Audit Logs styled of the Professional Polish theme */}
+            <div className="flex-1 flex flex-col min-h-[160px]">
+              <h3 className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-2.5 flex items-center justify-between">
+                <span>Registro de Incidentes</span>
+                <button 
+                  onClick={() => setAlerts([])} 
+                  className="text-[9px] text-gray-500 hover:text-white transition uppercase font-mono tracking-wider bg-white/5 px-2 py-0.5 rounded border border-white/5"
+                >
+                  Limpar
+                </button>
+              </h3>
+              
+              <div className="flex-1 bg-white/5 rounded-xl border border-white/5 p-3 font-mono text-[9px] space-y-2.5 overflow-y-auto max-h-56 md:max-h-none">
+                {alerts.length === 0 ? (
+                  <div className="text-gray-500 italic h-full flex items-center justify-center text-center py-4">
+                    Nenhum evento detectado.
+                  </div>
+                ) : (
+                  <AnimatePresence>
+                    {alerts.map((alert) => (
+                      <motion.div 
+                        key={alert.id}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="p-2 rounded bg-[#0F1113] border border-white/10 text-orange-300"
+                      >
+                        <div className="flex justify-between text-[8px] text-gray-500 mb-0.5">
+                          <span className="flex items-center gap-0.5 text-xs text-red-400 font-bold uppercase tracking-wider">
+                            ⚠️ ALERTA
+                          </span>
+                          <span>{alert.timestamp.toLocaleTimeString()}</span>
+                        </div>
+                        <p className="leading-snug text-gray-300">{alert.message}</p>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                )}
+              </div>
+            </div>
+          </aside>
+        )}
 
         {/* Right Side: Ultimate Protected Reading Studio styled with Lora Font and layout elements */}
         <main 
@@ -624,11 +636,13 @@ export default function SecureReader({ title, content, settings, onBack }: Secur
           <div className="max-w-2xl mx-auto w-full z-20">
             <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4">
               <span className="text-[10px] font-mono text-emerald-400 uppercase tracking-widest bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                Strictly Confidential
+                Documento Seguro e Confidencial
               </span>
-              <span className="text-[10px] text-gray-500 tracking-wider uppercase font-mono">
-                Operator: {settings.watermarkText.split('@')[0]}
-              </span>
+              {!isGuest && (
+                <span className="text-[10px] text-gray-500 tracking-wider uppercase font-mono">
+                  Operator: {settings.watermarkText.split('@')[0]}
+                </span>
+              )}
             </div>
             
             <h1 className="text-2xl sm:text-3.5xl font-serif font-normal text-white tracking-tight mb-6 select-none">
@@ -744,7 +758,7 @@ export default function SecureReader({ title, content, settings, onBack }: Secur
       {/* Embedded footer warning */}
       <footer className="h-12 bg-[#16181D] border-t border-white/10 px-4 py-2 flex items-center justify-between text-[10px] text-gray-500 z-10 w-full font-mono shrink-0">
         <span>ENCRYPTED SANDBOX PROTOCOL // V1.0-SECURE</span>
-        <span>madilsonword@gmail.com</span>
+        <span>LEITOR AUTORIZADO</span>
       </footer>
     </div>
   );

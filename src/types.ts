@@ -19,4 +19,8 @@ export interface DocumentSession {
   content: string;
   createdAt: string;
   settings: SecuritySettings;
+  oneTimeView?: boolean;
+  releaseGradually?: boolean;
+  unlockedChaptersCount?: number;
+  chaptersCount?: number;
 }
